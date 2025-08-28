@@ -1,0 +1,107 @@
+<mule xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:os="http://www.mulesoft.org/schema/mule/os"
+      xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+      http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd">
+
+    <!-- Object Store for tracking circuit state -->
+    <os:config name="ObjectStore_Config" />
+
+    <os:object-store name="Object_store" doc:name="Object store" doc:id="cd1cef9c-ace7-4d65-a586-72621fe45801" />
+	<http:listener-config name="HTTP_Listener_config" doc:name="HTTP Listener config" doc:id="45e7590c-21ef-44ac-a8b1-20fec0758006" >
+		<http:listener-connection host="0.0.0.0" port="8081" />
+	</http:listener-config>
+	<flow name="circuit-breaker-example" doc:id="ab3221a8-6dbc-43a5-bee4-bb16c2cba604">
+        <http:listener doc:name="Listener" doc:id="a2ae7c5f-db45-402b-9f41-3be9ce03f101" config-ref="HTTP_Listener_config" path="osTest"/>
+		<logger level="INFO" doc:name="Logger" doc:id="89f93856-2d53-4e70-abdc-b35ce4d2e555" message="ssssssppppp"/>
+		<os:retrieve doc:name="failureCount" doc:id="b1e3edbd-1285-4002-9411-e39d45e9c9f4" key="failureCount" target="failureCount" objectStore="Object_store">
+						<os:default-value><![CDATA[0]]></os:default-value>
+					</os:retrieve>
+		<os:retrieve doc:name="circuitState" doc:id="b8d8e8f0-fb5f-48d7-857e-c5e1206747a1" key="circuitState" target="circuitState" objectStore="Object_store">
+			<os:default-value ><![CDATA[#["OPEN"]]]></os:default-value>
+		</os:retrieve>
+		<choice>
+            <!-- Check circuit state before making call -->
+            <when expression="#[vars.circuitState == 'OPEN']">
+                <set-payload value="Service temporarily unavailable. Please try again later."/>
+            </when>
+            <otherwise>
+                <try>
+                    <!-- External API Call -->
+					<set-variable value="#[vars.failureCount as Number default 0]" doc:name="retryCount" doc:id="b19f2be4-abe0-453c-9f4b-e922052887f2" variableName="retryCount"/>
+					<http:request method="GET" url="http://worldtimeapi.org/api/timezone"/>
+                    
+                    <!-- On success reset circuit -->
+                    <!-- [STUDIO:"Set Payload"]<set-payload value='#["External system response"&#93;' doc:name="Set Payload" doc:id="99afa1b7-b513-4872-9dab-73ad1afa6688" /> [STUDIO] -->
+					<os:store doc:name="failureCount=0" doc:id="63cf8b09-b473-4135-8a27-cf848a44d1ab" key="failureCount" objectStore="Object_store">
+						<os:value ><![CDATA[#[0]]]></os:value>
+					</os:store>
+					<os:retrieve doc:name="failureCountGet" doc:id="e85643b1-73c2-49f9-a906-8dcbe7d503d5" key="failureCount" target="failureCount" objectStore="Object_store">
+						<os:default-value ><![CDATA[0]]></os:default-value>
+					</os:retrieve>
+					<os:store doc:name="circuitState=CLOSED" doc:id="3d56988c-559b-4999-93fa-a32bb0a0aa29" key="circuitState" objectStore="Object_store">
+						<os:value><![CDATA[#["CLOSED"]]]></os:value>
+					</os:store>
+					<os:retrieve doc:name="circuitStateGet" doc:id="a058c92e-1573-4f1f-87c0-0f52343321cc" key="circuitState" target="circuitState" objectStore="Object_store">
+						<os:default-value ><![CDATA[#["CLOSED"]]]></os:default-value>
+					</os:retrieve>
+					<error-handler >
+						<on-error-continue>
+                        <!-- Increment failure count -->
+
+                        <!-- Check if threshold reached -->
+                        <os:store doc:name="failureCount increment" doc:id="0aeae80c-df73-43a0-a9ba-61468e64061a" key="failureCount" objectStore="Object_store">
+								<os:value ><![CDATA[#[vars.retryCount + 1]]]></os:value>
+							</os:store>
+							<os:retrieve doc:name="failureCount Increment" doc:id="7c3f4374-10b9-4b43-960a-d52688bcef3d" key="failureCount" target="failureCount" objectStore="Object_store">
+								<os:default-value ><![CDATA[#[0]]]></os:default-value>
+							</os:retrieve>
+							<choice>
+                            <when expression="#[vars.failureCount &gt; 3]">
+                                <os:store doc:name="circuitState=OPEN" doc:id="477396a2-3919-4ffd-a820-822337aed450" key="circuitState" objectStore="Object_store">
+										<os:value ><![CDATA[#["OPEN"]]]></os:value>
+									</os:store>
+									<os:retrieve doc:name="Retrieve" doc:id="025a0bce-688d-4926-bb52-205bcae65cf5" key="circuitState" target="circuitState" objectStore="Object_store">
+										<os:default-value ><![CDATA[#["OPEN"]]]></os:default-value>
+									</os:retrieve>
+									<logger level="ERROR" message="Circuit opened due to repeated failures" />
+                            
+</when>
+                        </choice>
+
+                        <!-- Fallback response -->
+                        <set-payload value="Fallback response: External service unavailable" />
+                    </on-error-continue>
+					</error-handler>
+                
+</try>
+            </otherwise>
+        </choice>
+    </flow>
+
+    <!-- Optional scheduler to reset circuit after cooldown (e.g., every 30 seconds) -->
+    <flow name="reset-circuit-scheduler">
+        <scheduler>
+			<scheduling-strategy >
+				<fixed-frequency frequency="1" timeUnit="MINUTES" />
+			</scheduling-strategy>
+		</scheduler>
+        <logger level="INFO" doc:name="Logger" doc:id="372ae0d9-9c46-454f-905b-505693ca6ed2" message="scheduler flow "/>
+		<os:retrieve doc:name="Retrieve" doc:id="01001dd1-9853-4c1e-8180-2b07efc3d38f" key="circuitState" target="circuitState" objectStore="Object_store">
+			<os:default-value ><![CDATA[#["OPEN"]]]></os:default-value>
+		</os:retrieve>
+		<choice>
+            <when expression="#[vars.circuitState == 'OPEN']">
+                <logger message="Resetting circuit to HALF-OPEN for retry test"/>
+				<os:store doc:name="circuitState=HALFOPEN" doc:id="7e32d46c-9750-45b1-bd4f-c288d4a8c474" key="circuitState" objectStore="Object_store">
+					<os:value ><![CDATA[#["HALF-OPEN"]]]></os:value>
+				</os:store>
+            
+</when>
+        </choice>
+    </flow>
+
+</mule>
